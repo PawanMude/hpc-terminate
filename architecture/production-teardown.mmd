@@ -1,0 +1,13 @@
+flowchart TD
+    A["Operator starts aws-hpc-production-destroy-pipeline<br/>EXPECTED_DEPLOYMENT_ID required"] --> B["Load manifests/production/current.json"]
+    B --> C{"Signature valid and pointer UUID equals EXPECTED_DEPLOYMENT_ID?"}
+    C -- "no" --> X["Stop: production untouched"]
+    C -- "yes" --> D["Read-only discovery, classification, dry-run report"]
+    D --> E{"Plan READY?"}
+    E -- "BLOCKED" --> X
+    E -- "READY" --> F{"Production approval with typed DELETE aws-hpc-parallelcluster uuid"}
+    F -- "rejected" --> X
+    F -- "approved" --> G{"Re-plan identical and ownership re-proven before each phase?"}
+    G -- "no" --> X
+    G -- "yes" --> H["Cluster, then FSx, then fsx, monitoring and network stacks"]
+    H --> I["Verify and sign teardown result; residual-cost report"]

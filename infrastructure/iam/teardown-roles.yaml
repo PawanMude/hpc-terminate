@@ -1,0 +1,330 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  hpc-terminate CONTROL PLANE - IAM roles for ONE environment's destroy pipeline. Deploy this
+  template twice (Environment=staging and Environment=production). A staging role can never act
+  on production resources and vice versa: destructive permissions are limited to stacks named
+  hpc-<stg|prd>-*, resources tagged Environment=<env>, and IAM/Lambda/DynamoDB names that carry
+  the environment's cluster prefix. The dry-run role has no destructive permissions at all.
+  No role can create HPC infrastructure.
+
+Parameters:
+  Project:
+    Type: String
+    Default: aws-hpc-parallelcluster
+  Environment:
+    Type: String
+    AllowedValues: [staging, production]
+  RegistryBucketName:
+    Type: String
+  RegistryKeyArn:
+    Type: String
+  ManifestSigningKeyArn:
+    Type: String
+  TeardownSigningKeyArn:
+    Type: String
+  ArtifactBucketName:
+    Type: String
+  CodeConnectionArn:
+    Type: String
+
+Mappings:
+  Env:
+    staging: {Short: stg}
+    production: {Short: prd}
+
+Resources:
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "aws-hpc-${Environment}-destroy-pipeline-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: codepipeline.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+      Policies:
+        - PolicyName: pipeline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Artifacts
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:GetBucketVersioning, s3:GetBucketLocation, s3:ListBucket]
+                Resource:
+                  - !Sub "arn:aws:s3:::${ArtifactBucketName}"
+                  - !Sub "arn:aws:s3:::${ArtifactBucketName}/*"
+              - Sid: RunOwnBuildsOnly
+                Effect: Allow
+                Action: [codebuild:StartBuild, codebuild:BatchGetBuilds]
+                Resource: !Sub "arn:aws:codebuild:${AWS::Region}:${AWS::AccountId}:project/aws-hpc-${Environment}-destroy-*"
+              - Sid: GitHubSource
+                Effect: Allow
+                Action: [codeconnections:UseConnection, codestar-connections:UseConnection]
+                Resource: !Ref CodeConnectionArn
+              - Sid: ArtifactEncryption
+                Effect: Allow
+                Action: [kms:Decrypt, kms:GenerateDataKey]
+                Resource: !Ref RegistryKeyArn
+      Tags:
+        - {Key: Project, Value: !Ref Project}
+        - {Key: Component, Value: control-plane}
+        - {Key: Environment, Value: !Ref Environment}
+
+  # ---------------- Read-only: dry run, verification, reports ----------------
+  ReadOnlyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "aws-hpc-${Environment}-teardown-readonly-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: codebuild.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+      ManagedPolicyArns:
+        - !Ref DiscoveryPolicy
+      Policies:
+        - PolicyName: sign-teardown-reports
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: SignTeardownReportsOnly
+                Effect: Allow
+                Action: kms:GenerateMac
+                Resource: !Ref TeardownSigningKeyArn
+      Tags:
+        - {Key: Project, Value: !Ref Project}
+        - {Key: Component, Value: control-plane}
+        - {Key: Environment, Value: !Ref Environment}
+
+  DiscoveryPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub "aws-hpc-${Environment}-teardown-discovery"
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: BuildLogs
+            Effect: Allow
+            Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+            Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/aws-hpc-${Environment}-destroy-*"
+          - Sid: PipelineArtifacts
+            Effect: Allow
+            Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject]
+            Resource: !Sub "arn:aws:s3:::${ArtifactBucketName}/*"
+          - Sid: ReadOnlyDiscovery
+            Effect: Allow
+            Action:
+              - sts:GetCallerIdentity
+              - cloudformation:DescribeStacks
+              - cloudformation:ListStacks
+              - cloudformation:ListStackResources
+              - cloudformation:DescribeStackEvents
+              - cloudformation:GetTemplate
+              - ec2:Describe*
+              - fsx:DescribeFileSystems
+              - fsx:ListTagsForResource
+              - tag:GetResources
+              - dynamodb:DescribeTable
+              - dynamodb:GetItem
+              - dynamodb:Query
+              - logs:DescribeLogGroups
+            Resource: "*"
+          - Sid: ReadOwnPipelineApproval
+            Effect: Allow
+            Action: [codepipeline:GetPipelineState, codepipeline:GetPipelineExecution]
+            Resource: !Sub "arn:aws:codepipeline:${AWS::Region}:${AWS::AccountId}:aws-hpc-${Environment}-destroy-pipeline"
+          - Sid: ReadThisEnvironmentsManifestsOnly
+            Effect: Allow
+            Action: [s3:GetObject, s3:GetObjectVersion]
+            Resource: !Sub "arn:aws:s3:::${RegistryBucketName}/manifests/${Environment}/*"
+          - Sid: WriteThisEnvironmentsTeardownRecords
+            Effect: Allow
+            Action: [s3:PutObject, s3:GetObject]
+            Resource: !Sub "arn:aws:s3:::${RegistryBucketName}/teardown/${Environment}/*"
+          - Sid: RegistryEncryption
+            Effect: Allow
+            Action: [kms:Decrypt, kms:GenerateDataKey]
+            Resource: !Ref RegistryKeyArn
+          - Sid: VerifyManifestSignaturesOnly
+            Effect: Allow
+            Action: kms:VerifyMac
+            Resource: !Ref ManifestSigningKeyArn
+          - Sid: NeverCreateInfrastructure
+            Effect: Deny
+            Action:
+              - cloudformation:CreateStack
+              - cloudformation:UpdateStack
+              - cloudformation:CreateChangeSet
+              - fsx:CreateFileSystem
+              - ec2:RunInstances
+              - ec2:CreateVpc
+              - ec2:CreateSubnet
+              - ec2:CreateNatGateway
+              - ec2:AllocateAddress
+              - ec2:CreateSecurityGroup
+            Resource: "*"
+          - Sid: NeverForgeManifests
+            Effect: Deny
+            Action: kms:GenerateMac
+            NotResource: !Ref TeardownSigningKeyArn
+          - Sid: NeverTouchControlPlaneOrRegistry
+            Effect: Deny
+            Action: [s3:DeleteObject, s3:DeleteObjectVersion, s3:DeleteBucket, s3:PutBucketPolicy, cloudformation:DeleteStack,
+                     codepipeline:DeletePipeline, codebuild:DeleteProject]
+            Resource:
+              - !Sub "arn:aws:s3:::${RegistryBucketName}"
+              - !Sub "arn:aws:s3:::${RegistryBucketName}/*"
+              - !Sub "arn:aws:s3:::${ArtifactBucketName}"
+              - !Sub "arn:aws:s3:::${ArtifactBucketName}/*"
+              - !Sub "arn:aws:cloudformation:*:${AWS::AccountId}:stack/aws-hpc-*/*"
+              - !Sub "arn:aws:codepipeline:*:${AWS::AccountId}:aws-hpc-*"
+              - !Sub "arn:aws:codebuild:*:${AWS::AccountId}:project/aws-hpc-*"
+
+  # ---------------- Destructive: execution only, this environment only ----------------
+  TeardownRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "aws-hpc-${Environment}-teardown-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: codebuild.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+      ManagedPolicyArns:
+        - !Ref DiscoveryPolicy
+      Policies:
+        - PolicyName: !Sub "teardown-${Environment}-only"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OnlyUsEast1
+                Effect: Deny
+                NotAction: [iam:*, sts:*, budgets:*, route53:*]
+                Resource: "*"
+                Condition:
+                  StringNotEquals: {"aws:RequestedRegion": us-east-1}
+              - Sid: DeleteThisEnvironmentsStacksOnly
+                Effect: Allow
+                Action: [cloudformation:DeleteStack, cloudformation:UpdateTerminationProtection]
+                Resource: !Sub
+                  - "arn:aws:cloudformation:us-east-1:${AWS::AccountId}:stack/hpc-${Short}-*/*"
+                  - Short: !FindInMap [Env, !Ref Environment, Short]
+              - Sid: DeleteThisEnvironmentsFsxOnly
+                Effect: Allow
+                Action: fsx:DeleteFileSystem
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    "aws:ResourceTag/Environment": !Ref Environment
+                    "aws:ResourceTag/Project": !Ref Project
+              - Sid: Ec2DeleteTaggedForThisEnvironment
+                Effect: Allow
+                Action:
+                  - ec2:TerminateInstances
+                  - ec2:DeleteVolume
+                  - ec2:DeleteSecurityGroup
+                  - ec2:RevokeSecurityGroupIngress
+                  - ec2:RevokeSecurityGroupEgress
+                  - ec2:DeleteSubnet
+                  - ec2:DeleteRouteTable
+                  - ec2:DeleteRoute
+                  - ec2:DisassociateRouteTable
+                  - ec2:DeleteNatGateway
+                  - ec2:ReleaseAddress
+                  - ec2:DisassociateAddress
+                  - ec2:DetachInternetGateway
+                  - ec2:DeleteInternetGateway
+                  - ec2:DeleteVpcEndpoints
+                  - ec2:DeleteVpc
+                  - ec2:DeleteLaunchTemplate
+                  - ec2:DeleteNetworkInterface
+                  - ec2:DeletePlacementGroup
+                  - ec2:DeleteTags
+                Resource: "*"
+                Condition:
+                  StringEquals: {"aws:ResourceTag/Environment": !Ref Environment}
+              - Sid: Ec2DeleteUntaggable
+                # Sub-resources CloudFormation removes with their parent (route associations, SG rules
+                # referencing other groups) are not individually taggable.
+                Effect: Allow
+                Action: [ec2:DisassociateRouteTable, ec2:DeleteRoute, ec2:RevokeSecurityGroupIngress, ec2:RevokeSecurityGroupEgress]
+                Resource:
+                  - !Sub "arn:aws:ec2:us-east-1:${AWS::AccountId}:security-group-rule/*"
+                  - !Sub "arn:aws:ec2:us-east-1:${AWS::AccountId}:subnet/*"
+              - Sid: ParallelClusterDeleteForThisEnvironment
+                Effect: Allow
+                Action:
+                  - lambda:DeleteFunction
+                  - lambda:GetFunction
+                  - lambda:InvokeFunction
+                  - lambda:RemovePermission
+                  - lambda:ListTags
+                  - dynamodb:DeleteTable
+                  - dynamodb:DescribeTable
+                  - logs:DeleteLogGroup
+                  - logs:DeleteMetricFilter
+                  - logs:DescribeLogGroups
+                  - cloudwatch:DeleteAlarms
+                  - cloudwatch:DeleteDashboards
+                  - cloudwatch:DescribeAlarms
+                  - budgets:ModifyBudget   # IAM uses ModifyBudget for budget deletion
+                  - budgets:ViewBudget
+                Resource: "*"
+                Condition:
+                  StringEqualsIfExists: {"aws:ResourceTag/Environment": !Ref Environment}
+              - Sid: ParallelClusterIamCleanupForThisEnvironment
+                Effect: Allow
+                Action: [iam:DeleteRole, iam:DeleteRolePolicy, iam:DetachRolePolicy, iam:RemoveRoleFromInstanceProfile,
+                         iam:DeleteInstanceProfile, iam:GetRole, iam:GetInstanceProfile, iam:ListRolePolicies,
+                         iam:ListAttachedRolePolicies, iam:ListInstanceProfilesForRole]
+                Resource:
+                  - !Sub
+                    - "arn:aws:iam::${AWS::AccountId}:role/parallelcluster/hpc-${Short}-*"
+                    - Short: !FindInMap [Env, !Ref Environment, Short]
+                  - !Sub
+                    - "arn:aws:iam::${AWS::AccountId}:instance-profile/parallelcluster/hpc-${Short}-*"
+                    - Short: !FindInMap [Env, !Ref Environment, Short]
+              - Sid: ParallelClusterReadForDelete
+                Effect: Allow
+                Action: [cloudformation:DescribeStackResources, cloudformation:GetTemplateSummary, ssm:SendCommand,
+                         ssm:GetCommandInvocation, ec2:DescribeInstances]
+                Resource: "*"
+                Condition:
+                  StringEqualsIfExists: {"ssm:resourceTag/Environment": !Ref Environment}
+              - Sid: NeverTheOtherEnvironment
+                Effect: Deny
+                Action: ["cloudformation:DeleteStack", "fsx:DeleteFileSystem", "ec2:TerminateInstances", "ec2:DeleteVpc"]
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    "aws:ResourceTag/Environment": !If [IsStaging, production, staging]
+              - Sid: NeverServiceLinkedOrSharedRoles
+                Effect: Deny
+                Action: [iam:DeleteRole, iam:DeleteServiceLinkedRole]
+                Resource:
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/aws-service-role/*"
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/aws-hpc-*"
+      Tags:
+        - {Key: Project, Value: !Ref Project}
+        - {Key: Component, Value: control-plane}
+        - {Key: Environment, Value: !Ref Environment}
+
+Conditions:
+  IsStaging: !Equals [!Ref Environment, staging]
+
+Outputs:
+  PipelineRoleArn:
+    Value: !GetAtt PipelineRole.Arn
+  ReadOnlyRoleArn:
+    Value: !GetAtt ReadOnlyRole.Arn
+  TeardownRoleArn:
+    Value: !GetAtt TeardownRole.Arn

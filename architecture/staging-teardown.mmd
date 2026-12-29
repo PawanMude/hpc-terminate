@@ -1,0 +1,20 @@
+flowchart TD
+    A["Start: deploy pipeline stage 14 or operator"] --> B["Load manifests/staging/current.json"]
+    B --> C{"SHA-256 and KMS signature valid?"}
+    C -- "no" --> X["Stop: nothing deleted"]
+    C -- "yes" --> D{"Account, region, environment and UUID match?"}
+    D -- "no" --> X
+    D -- "yes" --> E["Read-only discovery and ownership classification"]
+    E --> F{"Every target OWNED, no UNKNOWN dependency?"}
+    F -- "no" --> X
+    F -- "yes" --> G["Dry-run report and plan SHA-256"]
+    G --> H{"Staging approval with typed DELETE aws-hpc-parallelcluster uuid"}
+    H -- "rejected or wrong text" --> X
+    H -- "approved" --> I{"Fresh re-plan identical to approved plan?"}
+    I -- "no, drift" --> X
+    I -- "yes" --> J["Stop compute fleet, delete exact cluster, wait"]
+    J --> K{"No instances left, FSx still OWNED?"}
+    K -- "no" --> X
+    K -- "yes" --> L["Delete exact FSx file system, wait"]
+    L --> M["Delete fsx, monitoring, network stacks in order"]
+    M --> N["Verify nothing owned remains; signed teardown result"]

@@ -1,0 +1,57 @@
+# CI for the termination repository. It validates code only: no AWS credentials are configured
+# and no job can create or delete AWS infrastructure. All destructive AWS calls in tests are mocked.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AWS_ACCESS_KEY_ID: ci-has-no-aws-access
+      AWS_SECRET_ACCESS_KEY: ci-has-no-aws-access
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install tools
+        run: |
+          python3 -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --quiet --upgrade pip
+          python -m pip install --quiet -r requirements-dev.txt pip-audit
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Static validation (bash -n, ShellCheck, yamllint, cfn-lint, pipeline generator, Mermaid)
+        run: bash tests/run-static-checks.sh
+      - name: Mermaid syntax (real Mermaid parser)
+        run: |
+          npm ci --silent --prefix tests/mermaid
+          node tests/mermaid/check.mjs architecture/*.mmd
+      - name: Unit, ownership, dry-run, mocked teardown and moto tests
+        run: python -m pytest -q tests/unit tests/ownership tests/dry-run tests/destructive-operation-mocks tests/integration --junitxml=reports/junit-ci.xml
+      - name: Security tests and secret scan
+        run: |
+          python tests/security/scan_secrets.py .
+          python -m pytest -q tests/security
+      - name: Dependency vulnerability scan
+        run: pip-audit -r requirements-pipeline.txt --progress-spinner off
+      - name: Prove CI cannot reach AWS
+        run: |
+          if python -c "import boto3; boto3.client('sts').get_caller_identity()" 2>/dev/null; then
+            echo "CI unexpectedly has AWS access"; exit 1
+          fi
+          echo "no AWS access from CI, as intended"

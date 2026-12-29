@@ -1,0 +1,10 @@
+{
+  "name": "mermaid-syntax-check",
+  "private": true,
+  "type": "module",
+  "description": "Parses architecture/*.mmd with the real Mermaid parser (CI only)",
+  "dependencies": {
+    "jsdom": "^25.0.1",
+    "mermaid": "^11.17.2"
+  }
+}

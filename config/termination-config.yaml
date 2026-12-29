@@ -1,0 +1,24 @@
+# Global termination settings. Environment-specific values are in staging-config.yaml and
+# production-config.yaml. Nothing here can widen what may be deleted: only resources proven
+# OWNED against a verified manifest are ever deleted.
+project: aws-hpc-parallelcluster
+region: us-east-1
+parallelcluster_version: "3.16.4"
+
+# Never deleted, whatever a manifest says.
+protected:
+  stack_name_prefixes: [aws-hpc-control-plane, aws-hpc-terminate-control-plane]
+  bucket_name_prefixes: [aws-hpc-pc-registry-, aws-hpc-pc-artifacts-]
+  pipeline_names: [aws-hpc-deploy-pipeline, aws-hpc-staging-destroy-pipeline, aws-hpc-production-destroy-pipeline]
+  # Resources carrying any of these tags are treated as shared or externally managed.
+  protective_tags:
+    Protected: "true"
+    Shared: "true"
+  # Explicit IDs to protect (for example a shared VPC). Empty by default.
+  resource_ids: []
+
+timeouts_seconds:
+  compute_fleet_stop: 1200
+  cluster_delete: 3600
+  fsx_delete: 1800
+  stack_delete: 1800

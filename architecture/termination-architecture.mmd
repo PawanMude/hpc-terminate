@@ -1,0 +1,21 @@
+flowchart LR
+    subgraph CREATE["hpc repository (creation only)"]
+        DP["aws-hpc-deploy-pipeline"]
+    end
+    subgraph REG["Protected manifest registry (never deleted)"]
+        MAN[("manifests/env/uuid<br/>manifest.json + sha256 + KMS HMAC")]
+        TD[("teardown/env/uuid<br/>plan, journal, signed result")]
+    end
+    subgraph TERM["hpc-terminate repository (termination only)"]
+        SP["aws-hpc-staging-destroy-pipeline<br/>staging roles only"]
+        PP["aws-hpc-production-destroy-pipeline<br/>production roles only"]
+        ENG["hpcterm engine<br/>verify, discover, classify, plan, execute, verify"]
+    end
+    DP -- "writes signed manifest" --> MAN
+    DP -- "stage 14 starts" --> SP
+    SP --> ENG
+    PP --> ENG
+    ENG -- "VerifyMac only" --> MAN
+    ENG -- "plan, journal, signed result" --> TD
+    TD -- "stage 15 verifies" --> DP
+    ENG -- "exact IDs, OWNED only" --> ENV["One environment: cluster, FSx, monitoring, network"]

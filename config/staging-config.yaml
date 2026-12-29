@@ -1,0 +1,5 @@
+environment: staging
+pipeline_name: aws-hpc-staging-destroy-pipeline
+stack_prefix: hpc-stg-
+manifest_prefix: manifests/staging/
+teardown_prefix: teardown/staging/

@@ -1,0 +1,7 @@
+environment: production
+pipeline_name: aws-hpc-production-destroy-pipeline
+stack_prefix: hpc-prd-
+manifest_prefix: manifests/production/
+teardown_prefix: teardown/production/
+# Production is never terminated automatically. This pipeline only runs when a human starts it.
+require_expected_deployment_id: true

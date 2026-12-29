@@ -1,0 +1,19 @@
+# Never commit manifests, plans, journals, reports with account data, credentials or keys.
+reports/*
+!reports/README.md
+state/
+manifest*.json
+*.sha256
+*.sig.json
+*.pem
+*.key
+.env
+.env.*
+.aws/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+tests/mermaid/node_modules/

@@ -1,0 +1,53 @@
+# Buildspec for every action of aws-hpc-staging-destroy-pipeline and
+# aws-hpc-production-destroy-pipeline. TEARDOWN_STEP is fixed per CodeBuild project
+# (dry-run, execute, verify) and ENVIRONMENT is fixed per pipeline; neither can be overridden.
+version: 0.2
+
+env:
+  shell: bash
+  exported-variables:
+    - PLAN_SHA256
+    - DEPLOYMENT_ID
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+      nodejs: 20          # the ParallelCluster CLI needs Node.js
+    commands:
+      - python -m pip install --quiet --upgrade pip
+      - python -m pip install --quiet -r requirements-pipeline.txt
+  build:
+    commands:
+      - |
+        set -euo pipefail
+        case "${TEARDOWN_STEP:?}" in
+          dry-run)
+            scripts/01-prerequisites.sh "$ENVIRONMENT"
+            scripts/02-load-deployment-manifest.sh "$ENVIRONMENT"
+            scripts/03-discover-resources.sh "$ENVIRONMENT"
+            scripts/04-verify-ownership.sh "$ENVIRONMENT"
+            scripts/05-generate-dry-run.sh "$ENVIRONMENT"
+            PLAN_SHA256="$(cat "reports/$ENVIRONMENT/PLAN_SHA256")"
+            DEPLOYMENT_ID="$(cat "reports/$ENVIRONMENT/DEPLOYMENT_ID")"
+            export PLAN_SHA256 DEPLOYMENT_ID
+            ;;
+          execute)
+            scripts/01-prerequisites.sh "$ENVIRONMENT"
+            scripts/06-validate-deletion-plan.sh "$ENVIRONMENT"
+            scripts/07-terminate-parallelcluster.sh "$ENVIRONMENT"
+            scripts/08-delete-owned-fsx.sh "$ENVIRONMENT"
+            scripts/09-delete-owned-networking.sh "$ENVIRONMENT"
+            export PLAN_SHA256="${PLAN_SHA256:-}" DEPLOYMENT_ID="${EXPECTED_DEPLOYMENT_ID:-}"
+            ;;
+          verify)
+            scripts/10-verify-termination.sh "$ENVIRONMENT"
+            scripts/11-generate-teardown-report.sh "$ENVIRONMENT"
+            export PLAN_SHA256="" DEPLOYMENT_ID="${EXPECTED_DEPLOYMENT_ID:-}"
+            ;;
+          *) echo "unknown TEARDOWN_STEP $TEARDOWN_STEP"; exit 2 ;;
+        esac
+
+artifacts:
+  files:
+    - reports/**/*
