@@ -3,8 +3,7 @@
 name: ci
 
 on:
-  push:
-    branches: [main]
+  push:            # every branch: CI has no AWS access, so running it everywhere is safe
   pull_request:
   workflow_dispatch:
 
