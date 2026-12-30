@@ -9,7 +9,12 @@ read-only dry run, an independent manual approval and an exact typed confirmatio
 including resources with similar names or tags, is preserved and reported.
 
 > **Status:** code, pipeline definitions and mocked tests are complete. Nothing has been run against
-> AWS yet; there is no deployment to terminate until the hpc repository deploys staging.
+> AWS yet; there is no deployment to terminate until the hpc repository deploys.
+>
+> **Staging is switched off for now** in the hpc repository to keep the proof of concept cheap, so its
+> pipeline deploys production directly. Only `aws-hpc-production-destroy-pipeline` is needed; the
+> staging destroy pipeline stays defined and tested for when staging is switched back on. Production
+> termination is unchanged: dry run, its own manual approval and the typed confirmation.
 
 ## Contents
 
